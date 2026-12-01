@@ -16,6 +16,7 @@ htmlcov/
 .ruff_cache/
 *.db
 .pytest_dc.db
+.pytest_dc.db-*
 .DS_Store
 .idea/
 .vscode/

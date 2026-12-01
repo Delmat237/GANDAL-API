@@ -55,7 +55,19 @@ def test_invalid_teacher_role_is_rejected(client, seed_users):
     assert r.status_code == 422
 
 
-def test_valid_teacher_role_is_accepted(client, seed_users):
+def test_le_role_du_corps_est_ignore(client, seed_users):
+    """« POST /users/teachers » cree TOUJOURS un simple « Teacher ».
+
+    Ce test demandait « role: Admin » et attendait de le retrouver. Or le
+    routeur impose « data.role = "Teacher" » : sans cela, le corps de la requete
+    serait un chemin d elevation de privilege -- il suffirait d un champ JSON
+    pour se faire « Admin », voire « SuperAdmin », dont il n existe qu un seul,
+    cree au demarrage par « /auth/register-admin ».
+    Le test figeait donc le comportement MOINS sur que celui du routeur. Le
+    role reste une valeur VALIDE du schema (« Admin » n est pas un 422, et
+    « test_invalid_teacher_role_is_rejected » couvre ce refus-la) : il est
+    accepte a l entree, puis ramene a « Teacher ».
+    """
     admin_headers = auth_header(client, "admin")
 
     r = client.post(
@@ -68,5 +80,5 @@ def test_valid_teacher_role_is_accepted(client, seed_users):
             "role": "Admin",
         },
     )
-    assert r.status_code == 201
-    assert r.json()["role"] == "Admin"
+    assert r.status_code == 201, r.text
+    assert r.json()["role"] == "Teacher"

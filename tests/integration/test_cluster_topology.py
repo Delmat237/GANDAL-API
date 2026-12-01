@@ -56,7 +56,7 @@ def _vm(db, owner_id, vmid) -> VM:
 
 def test_topology_admin_sees_all(db_session):
     svc = ClusterService(db_session, FakeGateway())
-    topo = svc.topology(only_owner_id=None)
+    topo = svc.topology(allowed_owner_ids=None)
     assert {v.vmid for v in topo.vms} == {3001, 3002}
     assert "emilia" in topo.hosts
 
@@ -65,7 +65,7 @@ def test_topology_student_scoped_to_owned(db_session):
     student = _student(db_session)
     _vm(db_session, student.id, 3001)  # l'étudiant ne possède que 3001
     svc = ClusterService(db_session, FakeGateway())
-    topo = svc.topology(only_owner_id=student.id)
+    topo = svc.topology(allowed_owner_ids={student.id})
     assert {v.vmid for v in topo.vms} == {3001}
     assert topo.vms[0].owner_name == student.username
 
@@ -81,7 +81,7 @@ def test_link_persists_network_edge(db_session):
     assert len(links) == 1
     assert ("link", (3001, 3002), True, "backend") in gw.calls
     # La toile voit désormais l'arête.
-    topo = svc.topology(only_owner_id=student.id)
+    topo = svc.topology(allowed_owner_ids={student.id})
     assert len(topo.links) == 1
     # Déconnexion → arête retirée.
     svc.link(student, [3001, 3002], enable=False, group_name="backend")

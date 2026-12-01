@@ -8,6 +8,11 @@ os.environ["ENVIRONMENT"] = "test"
 os.environ["DATABASE_URL"] = "sqlite:///./.pytest_dc.db"
 os.environ["JWT_SECRET"] = "test-secret-key-at-least-32-bytes-long"
 os.environ["PROXMOX_ENABLED"] = "false"
+# PROVISIONNEMENT EN LIGNE DANS LES TESTS. Sans cela, « _provision_async »
+# lance un fil detache et les tests interrogent une base qu il est en train
+# d ecrire : trois executions identiques rendaient 8, 7 puis 9 echecs, jamais
+# les memes. Voir « provision_async » dans app/core/config.py.
+os.environ["PROVISION_ASYNC"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -102,10 +107,26 @@ def seed_users(db_session):
         level="L3",
         departement="Computer Science",
     )
-    db_session.add_all([admin, teacher, student])
+    db_session.add_all([admin, teacher])
     db_session.commit()
     db_session.refresh(admin)
     db_session.refresh(teacher)
+    # L ETUDIANT A UN SUPERVISEUR, et sans cela douze tests echouaient.
+    #
+    # Le routage des demandes passe par l enseignant superviseur de
+    # l etudiant (`requetes/service.py`) : sans « supervisor_id », toute
+    # demande est refusee par un 403 « votre compte n a pas encore
+    # d enseignant superviseur ». Ce seed decrivait donc un etudiant
+    # INSCRIT NULLE PART, cas qui n arrive pas pour qui passe par
+    # l inscription normale -- et les tests de DNS et de requetes
+    # echouaient tous sur cette regle au lieu d eprouver ce qu ils visaient.
+    #
+    # Le refus lui-meme reste couvert, explicitement, par
+    # « test_requete_sans_superviseur.py » : il ne depend plus d un oubli
+    # dans ce seed.
+    student.supervisor_id = teacher.id
+    db_session.add(student)
+    db_session.commit()
     db_session.refresh(student)
     return {"admin": admin, "teacher": teacher, "student": student}
 

@@ -75,14 +75,37 @@ def _reconcile_once() -> None:
         db.close()
 
 
+_DEMARRE = threading.Event()
+
+
 def start_provision_reconciler() -> None:
     """Démarre la boucle de réconciliation en thread démon (au démarrage de l'API)."""
     from app.core.config import get_settings
 
     s = get_settings()
+
+    # UN SEUL FIL, POUR TOUT LE PROCESSUS. Ce depart est accroche au « lifespan »
+    # de « create_app() ». En production create_app n est appele qu une fois,
+    # mais la suite de tests en fabrique une application PAR TEST : chaque appel
+    # empilait donc un fil demon permanent de plus -- 108 fils pour 108 tests.
+    # Ils s eveillaient au bout de 20 s et interrogeaient la base d un test deja
+    # detruit, ce qui rendait la suite non deterministe (une erreur SQLAlchemy
+    # apparaissant sur une execution et pas sur la suivante).
+    if _DEMARRE.is_set():
+        logger.info("réconciliateur provisioning déjà démarré dans ce processus")
+        return
+
+    # PAS DE TACHE DE FOND SOUS TEST. Un fil qui ecrit dans la base pendant
+    # qu un test la lit ne rend pas un echec : il rend un echec INTERMITTENT,
+    # c est-a-dire le genre qu on finit par ignorer.
+    if getattr(s, "environment", "") == "test":
+        logger.info("réconciliateur provisioning désactivé (environnement de test)")
+        return
+
     if getattr(s, "proxmox_simulation_mode", False):
         logger.info("réconciliateur provisioning désactivé (mode simulation)")
         return
+    _DEMARRE.set()
     interval = int(getattr(s, "provision_reconcile_interval_secs", 120) or 120)
 
     def _loop() -> None:
