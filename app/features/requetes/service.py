@@ -1,5 +1,6 @@
 import logging
 import secrets
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -148,11 +149,21 @@ class RequeteService:
         except StateTransitionError as e:
             raise AppError(str(e), status_code=400) from e
 
+        # CE QUI NE DOIT PAS SE FAIRE DANS LA TRANSACTION : le provisionnement.
+        # Il etait lance depuis « _approve_create_vm », donc alors que la ligne
+        # VM n etait que FLUSHEE. Le fil de provisionnement ouvre sa propre
+        # session : il ne voyait donc pas la ligne, « db.get(VM, vm_id) »
+        # rendait None, et le « vmid »/« node » rendu par le cluster etait jete
+        # EN SILENCE (« if vm is not None »). La VM restait « waiting » pour
+        # toujours, avec une vraie VM orpheline sur le cluster.
+        # On retient donc le geste et on ne le joue qu APRES le commit.
+        apres_validation = None
+
         if requete.type == "r_create_vm":
             create_req = self.db.get(RCreateVM, requete_id)
             if create_req is None:
                 raise NotFoundError("Requête create-vm introuvable")
-            self._approve_create_vm(
+            apres_validation = self._approve_create_vm(
                 create_req, ssh_public_key or "ssh-rsa mock")
         elif requete.type == "r_delete_vm":
             delete_req = self.db.get(RDeleteVM, requete_id)
@@ -173,6 +184,8 @@ class RequeteService:
         requete.status = RequestStatePolicy.VALIDATED
         self.db.commit()
         self.db.refresh(requete)
+        if apres_validation is not None:
+            apres_validation()
         self._notify(requete, "validée")
         return requete
 
@@ -209,7 +222,8 @@ class RequeteService:
                 return slug[:60]
         return f"vm-{student.matricule}-{requete.id}"
 
-    def _approve_create_vm(self, requete: RCreateVM, ssh_public_key: str) -> None:
+    def _approve_create_vm(self, requete: RCreateVM,
+                           ssh_public_key: str) -> Callable[[], None] | None:
         student = self.repo.get_student(requete.student_id)
         if student is None:
             raise NotFoundError("Étudiant introuvable")
@@ -235,17 +249,24 @@ class RequeteService:
         self.db.add(vm)
         self.db.flush()  # attribue vm.id
 
-        if not get_settings().proxmox_simulation_mode:
-            _provision_async(
-                vm_id=vm.id,
-                name=self._vm_name_from_request(requete, student),
-                os_name=requete.os,
-                departement=student.departement,
-                ram_gb=float(requete.size_ram),
-                vcpu=n_cpu,
-                disk_gb=int(requete.size_rom or 20),
-                ssh_pub_key=ssh_public_key,
-            )
+        if get_settings().proxmox_simulation_mode:
+            return None
+
+        # Les arguments sont fixes MAINTENANT, pas a l appel : « student » et
+        # « requete » appartiennent a la session de la transaction, et les lire
+        # apres le commit rouvrirait un chargement sur des objets expires.
+        # Seul « vm.id », attribue par le flush, est repris tel quel.
+        arguments = {
+            "vm_id": vm.id,
+            "name": self._vm_name_from_request(requete, student),
+            "os_name": requete.os,
+            "departement": student.departement,
+            "ram_gb": float(requete.size_ram),
+            "vcpu": n_cpu,
+            "disk_gb": int(requete.size_rom or 20),
+            "ssh_pub_key": ssh_public_key,
+        }
+        return lambda: _provision_async(**arguments)
 
     def _approve_delete_vm(self, requete: RDeleteVM) -> None:
         vm = self.vm_repo.get(requete.vm_id)
@@ -366,4 +387,9 @@ def _provision_async(vm_id: int, name: str, os_name: str, departement: str,
                                    vm_id, label)
         provision_state.unmark(vm_id)  # provisioning abouti
 
-    threading.Thread(target=_run, daemon=True).start()
+    if get_settings().provision_async:
+        threading.Thread(target=_run, daemon=True).start()
+    else:
+        # EN LIGNE. Meme fonction, meme chemin, sans la course — voir
+        # « provision_async » dans core/config.py.
+        _run()

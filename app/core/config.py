@@ -28,6 +28,22 @@ class Settings(BaseSettings):
     max_vms_per_student: int = 2
     default_page_size: int = 20
 
+    # PROVISIONNEMENT EN ARRIERE-PLAN, ET POURQUOI IL SE COUPE.
+    #
+    # « _provision_async » lance un fil detache : la requete HTTP rend aussitot,
+    # et la VM est ecrite en base plus tard. En production c est voulu — on ne
+    # fait pas attendre un navigateur pendant un clone.
+    #
+    # En test c est une COURSE : le test interroge une base qu un fil est en
+    # train d ecrire, et le resultat depend de l ordonnancement. Mesure le
+    # 30 novembre 2026 : trois executions identiques de la meme suite rendaient
+    # 8, 7 puis 9 echecs, et jamais les memes tests. Une suite instable est pire
+    # qu une suite rouge — elle apprend a relancer jusqu a ce que ca passe.
+    #
+    # A « false », le provisionnement s execute EN LIGNE. Le chemin de code est
+    # le meme, seule la concurrence disparait.
+    provision_async: bool = True
+
     proxmox_enabled: bool = False
     # Mode simulation : l'approbation d'une requête create-vm enregistre la VM
     # en base avec le statut "waiting" sans appeler Proxmox. Utile lorsque
