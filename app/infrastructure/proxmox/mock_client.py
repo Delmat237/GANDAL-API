@@ -21,18 +21,39 @@ class MockProxmoxGateway:
         ram_gb: float,
         vcpu: int,
         ssh_pub_key: str,
+        disk_gb: int | None = None,
         vlan_id: int | None = None,
+        vmid: int | None = None,
+        exclude_vmids: set[int] | None = None,
     ) -> ProvisionResult:
+        # « disk_gb » et « exclude_vmids » sont ENREGISTRES et non avales : un
+        # mock qui accepte un argument sans le retenir laisse passer un
+        # appelant qui l oublie.
         self._record(
             "provision_new_vm",
             name=name,
             template_vmid=template_vmid,
             ram_gb=ram_gb,
             vcpu=vcpu,
+            disk_gb=disk_gb,
             vlan_id=vlan_id,
+            vmid=vmid,
+            exclude_vmids=exclude_vmids,
         )
-        vmid = self._next_vmid
-        self._next_vmid += 1
+        # Le mock respecte l exclusion : c est ce que « allocation VMID
+        # infaillible » veut dire, et un mock qui l ignore ferait passer un
+        # test que la production echouerait.
+        exclus = exclude_vmids or set()
+        if vmid is not None:
+            if vmid in exclus:
+                raise ValueError(
+                    f"VMID {vmid} demande alors qu il est deja pris")
+            self._next_vmid = max(self._next_vmid, vmid + 1)
+        else:
+            while self._next_vmid in exclus or self._next_vmid in self.vms:
+                self._next_vmid += 1
+            vmid = self._next_vmid
+            self._next_vmid += 1
         node = "pve-mock"
         self.vms[vmid] = {"name": name, "status": "up", "node": node}
         return ProvisionResult(vmid=vmid, name=name, node=node, status="up")

@@ -15,15 +15,24 @@ class ProxmoxGatewayAdapter:
         ram_gb: float,
         vcpu: int,
         ssh_pub_key: str,
+        disk_gb: int | None = None,
         vlan_id: int | None = None,
+        vmid: int | None = None,
+        exclude_vmids: set[int] | None = None,
     ) -> ProvisionResult:
+        # TRANSMET TOUT. Un adaptateur qui laisse tomber un argument en
+        # chemin est le pire des trois cas : la signature rassure, et la
+        # valeur n arrive jamais.
         return self._service.provision_new_vm(
             name=name,
             template_vmid=template_vmid,
             ram_gb=ram_gb,
             vcpu=vcpu,
             ssh_pub_key=ssh_pub_key,
+            disk_gb=disk_gb,
             vlan_id=vlan_id,
+            vmid=vmid,
+            exclude_vmids=exclude_vmids,
         )
 
     def start_vm(self, node: str, vmid: int) -> None:
